@@ -1,6 +1,6 @@
 {
   "name": "workilot-mcp",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Connect Workilot through browser authorization and Codex-native Bearer MCP with repository project binding.",
   "author": {
     "name": "Workilot"

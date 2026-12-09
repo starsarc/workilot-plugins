@@ -28,3 +28,45 @@ Record useful progress, call `heartbeat_agent_run` during sustained active work,
 
 Discovery alone does not authorize claiming or closing work. Treat an out-of-scope response as
 an error and stop; diagnose without silently changing the repository binding.
+
+## Report an automated UI finding with a screenshot
+
+When an automated browser or device test finds a user-visible issue, create one bug with
+`create_work_item` in the bound project. Include the test environment, browser or device and OS,
+application version, reproduction steps, expected result, and actual result in the description.
+Save each screenshot inside the bound project directory to a readable local file and use a descriptive filename. Workilot accepts PNG,
+JPEG, and WebP images up to 10 MiB, with at most five images per work item.
+
+For each image, generate a stable `request_id` containing only letters, digits, underscores, and
+hyphens. Call `request_work_item_attachment_upload` with its metadata. If the tool returns
+`status: ready`, skip the upload. Otherwise call the local plugin tool
+`workilot_upload_attachment_file` with the absolute `file_path` and a `credential` object containing
+`upload_url`, `form_fields`, `expires_at`, and the same `content_type` and `size_bytes` used in the request.
+
+The local tool sends a multipart POST using the returned OSS form fields and local file. It passes
+the form to curl through stdin. Never print the credential JSON,
+form fields, signed URL, policy, or signature. Do not add the MCP Bearer token to the OSS request.
+After a successful POST, call `complete_work_item_attachment_upload` with the returned attachment
+ID. The existing `get_work_item` tool returns the ready attachment and its temporary preview URL.
+
+If a response is lost, reuse the same work item and `request_id`. Requesting again returns the
+same pending attachment with a renewed short-lived credential, or `ready` if completion already
+succeeded. If the POST response is uncertain, try confirmation before sending the file again.
+Retry confirmation for a lost completion response. Do not create another work item for
+an upload retry. If upload ultimately fails, report the work item number and failure reason.
+
+The four business states are `open`, `processed`, `not_reproduced` (bugs only), and
+`closed` (human only). The agent queue includes open items for implementation and
+processed items for verification. Claiming preserves the business state. Record the
+returned `agent_run.id` and pass it as `agent_run_id` on every heartbeat, release,
+confirmation request, and submission. Never replace it with a newer run ID to retry
+an old result. A succeeded verification keeps `processed`; a failed verification
+returns `open`; submit `not_reproduced` only with environment/analysis, reproduction
+steps, and observed result. These submissions end the run, including same-state
+verification. Automatic discovery skips revisions this token already verified;
+explicit claims remain available for requested re-verification.
+
+Submitting `needs_human` with a non-empty `failure_reason` or `summary` routes to
+the existing human-confirmation flow: the same run remains `started`, appears as
+`waiting_human`, and is excluded from new claims until answered or interrupted.
+After a reply, resume the original run; do not claim another run for the item.

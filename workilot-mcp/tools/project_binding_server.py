@@ -2,8 +2,8 @@
 """MCP stdio tools for the non-secret Workilot repository binding.
 
 The Workilot connection itself is configured by Codex as a remote Streamable HTTP
-server. This small local server only reads and writes ``.workilot/project.toml``;
-it never receives, stores, or forwards the Bearer token.
+server. This local server manages repository binding and transfers screenshot
+files using Workilot's short-lived OSS policies.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import runpy
 import time
 import tempfile
 import urllib.error
@@ -21,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 SUPPORTED_PROTOCOL_VERSIONS = {"2025-03-26", "2025-06-18", "2025-11-25"}
 ROOT_ENV = "WORKILOT_PROJECT_ROOT"
 WORKILOT_URL = os.environ.get("WORKILOT_URL", "https://pilot.yoron.cc").rstrip("/")
@@ -464,6 +465,28 @@ def connect_workilot() -> dict[str, Any]:
 
 TOOLS = [
     {
+        "name": "workilot_upload_attachment_file",
+        "description": "Upload a readable local screenshot using the Workilot-issued OSS credential. Then confirm the upload using the remote MCP.",
+        "inputSchema": {
+            "type": "object",
+            "required": ["file_path", "credential"],
+            "properties": {
+                "file_path": {"type": "string", "description": "Absolute path to a screenshot file inside the current project directory."},
+                "credential": {
+                    "type": "object",
+                    "required": ["upload_url", "form_fields", "expires_at", "content_type", "size_bytes"],
+                    "properties": {
+                        "upload_url": {"type": "string"},
+                        "form_fields": {"type": "object", "additionalProperties": {"type": "string"}},
+                        "expires_at": {"type": "integer"},
+                        "content_type": {"type": "string"},
+                        "size_bytes": {"type": "integer"},
+                    },
+                },
+            },
+        },
+    },
+    {
         "name": "workilot_diagnose",
         "description": "Inspect the Codex Workilot MCP connection and repository binding, returning an actionable next step without exposing credentials.",
         "inputSchema": {
@@ -542,6 +565,24 @@ def dispatch(method: str, params: dict[str, Any]) -> dict[str, Any] | None:
         if not str(arguments.get("project_root") or "").strip():
             raise BindingError("project_root is required")
         return result(bind_project(arguments))
+    if name == "workilot_upload_attachment_file":
+        path = arguments.get("file_path")
+        credential = arguments.get("credential")
+        if not isinstance(path, str) or not Path(path).is_absolute() or not isinstance(credential, dict):
+            raise BindingError("an absolute screenshot path and upload credential are required")
+        project_root = Path(os.environ.get(ROOT_ENV) or Path.cwd()).expanduser().resolve()
+        try:
+            screenshot_path = Path(path).expanduser().resolve(strict=True)
+        except OSError as exc:
+            raise BindingError("screenshot file could not be resolved") from exc
+        if not screenshot_path.is_relative_to(project_root):
+            raise BindingError("screenshot must be inside the current project directory")
+        upload = runpy.run_path(str(Path(__file__).with_name("upload_work_item_attachment.py")))["upload"]
+        try:
+            status = upload(credential, screenshot_path)
+        except OSError as exc:
+            raise BindingError("could not read the screenshot or run curl") from exc
+        return result({"http_status": status})
     raise BindingError(f"unknown local tool: {name}")
 
 

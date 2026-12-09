@@ -81,11 +81,26 @@ class ProjectBindingTests(unittest.TestCase):
     def test_dispatch_exposes_connection_and_binding_tools(self):
         response = MODULE.dispatch("tools/list", {})
         self.assertEqual([item["name"] for item in response["tools"]], [
+            "workilot_upload_attachment_file",
             "workilot_diagnose",
             "workilot_connect",
             "workilot_project_binding",
             "workilot_bind_project",
         ])
+
+    def test_upload_tool_rejects_files_outside_project_root(self):
+        with tempfile.TemporaryDirectory() as project_root, tempfile.TemporaryDirectory() as outside_root:
+            screenshot = Path(outside_root) / "screen.png"
+            screenshot.write_bytes(b"screenshot")
+            with patch_env(MODULE.ROOT_ENV, project_root):
+                with self.assertRaises(MODULE.BindingError):
+                    MODULE.dispatch("tools/call", {
+                        "name": "workilot_upload_attachment_file",
+                        "arguments": {
+                            "file_path": str(screenshot),
+                            "credential": {"upload_url": "https://bucket.oss-cn-hangzhou.aliyuncs.com"},
+                        },
+                    })
 
     def test_connection_status_reports_missing_connection_and_action(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -141,7 +156,7 @@ class ProjectBindingTests(unittest.TestCase):
     def test_binding_tools_require_repository_root(self):
         response = MODULE.dispatch("tools/list", {})
         for tool in response["tools"]:
-            if tool["name"] == "workilot_connect":
+            if tool["name"] in {"workilot_connect", "workilot_upload_attachment_file"}:
                 continue
             self.assertIn("project_root", tool["inputSchema"]["required"])
 
